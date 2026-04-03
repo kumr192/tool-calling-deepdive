@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LLM Tool Calling — JSON Deep Dive</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Bricolage+Grotesque:wght@400;600;800&display=swap');
+
+:root {
+  --bg: #080810;
+  --surface: #0f0f1a;
+  --card: #13131f;
+  --border: #1f1f35;
+  --border2: #2a2a45;
+  --llm: #a78bfa;
+  --llm-bg: rgba(167,139,250,0.08);
+  --llm-border: rgba(167,139,250,0.3);
+  --tool: #34d399;
+  --tool-bg: rgba(52,211,153,0.08);
+  --tool-border: rgba(52,211,153,0.3);
+  --json: #fbbf24;
+  --json-bg: rgba(251,191,36,0.08);
+  --json-border: rgba(251,191,36,0.3);
+  --user: #60a5fa;
+  --user-bg: rgba(96,165,250,0.08);
+  --user-border: rgba(96,165,250,0.3);
+  --text: #e2e8f0;
+  --muted: #6b7280;
+  --dim: #374151;
+  --key: #c084fc;
+  --str: #86efac;
+  --num: #67e8f9;
+  --bool: #fb923c;
+  --comment: #4b5563;
+}
+
+* { margin:0; padding:0; box-sizing:border-box; }
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Bricolage Grotesque', sans-serif;
+  min-height: 100vh;
+}
+
+/* Subtle noise bg */
+body::before {
+  content:'';
+  position:fixed;
+  inset:0;
+  background-image: radial-gradient(ellipse 80% 50% at 20% 20%, rgba(167,139,250,0.04) 0%, transparent 60%),
+                    radial-gradient(ellipse 60% 40% at 80% 80%, rgba(52,211,153,0.04) 0%, transparent 60%);
+  pointer-events:none;
+  z-index:0;
+}
+
+.wrap {
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 32px 20px 60px;
+  position: relative;
+  z-index: 1;
+}
+
+header { margin-bottom: 36px; }
+h1 {
+  font-size: clamp(1.6rem, 3.5vw, 2.4rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  margin-bottom: 8px;
+}
+h1 em { font-style:normal; color: var(--json); }
+.tagline {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* Tab nav */
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 28px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px;
+  flex-wrap: wrap;
+}
+.tab {
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  white-space: nowrap;
+}
+.tab:hover { color: var(--text); }
+.tab.active {
+  background: var(--card);
+  border: 1px solid var(--border2);
+  color: var(--text);
+}
+
+/* Panels */
+.panel { display: none; }
+.panel.active { display: block; animation: up 0.25s ease; }
+@keyframes up { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }
+
+.panel-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  margin-bottom: 6px;
+  letter-spacing: -0.02em;
+}
+.panel-desc {
+  color: var(--muted);
+  font-size: 0.88rem;
+  line-height: 1.6;
+  margin-bottom: 24px;
+}
+.panel-desc strong { color: var(--text); }
+
+/* Two-col layout */
+.two-col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+@media (max-width: 640px) { .two-col { grid-template-columns: 1fr; } }
+
+/* Code block */
+.cblock {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.cblock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(255,255,255,0.02);
+}
+.cblock-dots { display:flex; gap:5px; }
+.d { width:9px;height:9px;border-radius:50%; }
+.dr{background:#ff5f57;} .dy{background:#febc2e;} .dg{background:#28c840;}
+.cblock-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.68rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.cblock-body {
+  padding: 16px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  line-height: 1.75;
+  overflow-x: auto;
+  white-space: pre;
+}
+
+/* Syntax colors */
+.k { color: var(--key); }
+.s { color: var(--str); }
+.n { color: var(--num); }
+.b { color: var(--bool); }
+.c { color: var(--comment); font-style: italic; }
+.t { color: var(--json); font-weight: 700; }
+.hl {
+  display: block;
+  background: rgba(251,191,36,0.07);
+  border-left: 2px solid var(--json);
+  padding-left: 10px;
+  margin-left: -10px;
+}
+.hl-llm {
+  display: block;
+  background: var(--llm-bg);
+  border-left: 2px solid var(--llm);
+  padding-left: 10px;
+  margin-left: -10px;
+}
+.hl-tool {
+  display: block;
+  background: var(--tool-bg);
+  border-left: 2px solid var(--tool);
+  padding-left: 10px;
+  margin-left: -10px;
+}
+
+/* Call-out boxes */
+.callout {
+  border-radius: 8px;
+  padding: 12px 16px;
+  font-size: 0.84rem;
+  line-height: 1.65;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.callout.llm   { background: var(--llm-bg); border: 1px solid var(--llm-border); }
+.callout.tool  { background: var(--tool-bg); border: 1px solid var(--tool-border); }
+.callout.json  { background: var(--json-bg); border: 1px solid var(--json-border); }
+.callout.user  { background: var(--user-bg); border: 1px solid var(--user-border); }
+.callout-icon { font-size: 1.05rem; flex-shrink:0; }
+.callout-text strong { color: white; }
+.callout-text { color: var(--text); }
+
+/* Arrow flow */
+.flow-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  margin-bottom: 16px;
+  overflow-x: auto;
+}
+.flow-box {
+  flex: 1;
+  min-width: 120px;
+  border-radius: 10px;
+  padding: 14px 16px;
+  text-align: center;
+  border: 1px solid var(--border);
+  background: var(--card);
+}
+.flow-box.active-llm  { border-color: var(--llm); background: var(--llm-bg); }
+.flow-box.active-tool { border-color: var(--tool); background: var(--tool-bg); }
+.flow-box.active-json { border-color: var(--json); background: var(--json-bg); }
+.flow-box.active-user { border-color: var(--user); background: var(--user-bg); }
+.flow-icon { font-size: 1.5rem; margin-bottom: 4px; }
+.flow-name {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.65rem;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.flow-arrow {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  color: var(--dim);
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+.flow-arrow.on { color: var(--json); }
+
+/* Schema annotation */
+.schema-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.schema-arrow-col {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 60px;
+  font-size: 1.4rem;
+  color: var(--json);
+}
+@media(max-width:640px) {
+  .schema-row { grid-template-columns: 1fr; }
+  .schema-arrow-col { padding-top: 0; }
+}
+
+/* Animated token build */
+.token-area {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px;
+  margin-bottom: 16px;
+}
+.token-title {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.7rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  margin-bottom: 14px;
+  letter-spacing: 0.06em;
+}
+.tokens {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.8rem;
+  line-height: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tok {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: all 0.2s;
+  cursor: default;
+}
+.tok.show { opacity: 1; transform: translateY(0); }
+.tok:hover { transform: translateY(-2px) scale(1.05); }
+
+.tok-brace  { background: rgba(255,255,255,0.05); border-color: var(--border2); color: #9ca3af; }
+.tok-key    { background: rgba(192,132,252,0.12); border-color: rgba(192,132,252,0.3); color: var(--key); }
+.tok-colon  { background: transparent; color: var(--muted); }
+.tok-str    { background: rgba(134,239,172,0.1); border-color: rgba(134,239,172,0.25); color: var(--str); }
+.tok-num    { background: rgba(103,232,249,0.1); border-color: rgba(103,232,249,0.25); color: var(--num); }
+.tok-special{ background: rgba(251,191,36,0.12); border-color: rgba(251,191,36,0.3); color: var(--json); font-weight:700; }
+
+.play-btn {
+  padding: 8px 18px;
+  border-radius: 6px;
+  border: 1px solid var(--border2);
+  background: var(--surface);
+  color: var(--text);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: all 0.2s;
+  margin-bottom: 16px;
+}
+.play-btn:hover { border-color: var(--json); color: var(--json); }
+
+/* Tooltip on hover */
+.tok[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  background: #1e1e35;
+  border: 1px solid var(--border2);
+  color: var(--text);
+  font-size: 0.65rem;
+  padding: 4px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  z-index: 10;
+  pointer-events: none;
+}
+.tok { position: relative; }
+
+/* Full loop diagram */
+.loop {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 20px;
+}
+@media(max-width:600px) { .loop { grid-template-columns: repeat(2,1fr); } }
+
+.loop-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px 12px;
+  text-align: center;
+  position: relative;
+}
+.loop-card::after {
+  content: '→';
+  position: absolute;
+  right: -10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--dim);
+  font-size: 1rem;
+  z-index: 2;
+}
+.loop-card:last-child::after { display: none; }
+@media(max-width:600px) {
+  .loop-card:nth-child(2)::after { display:none; }
+  .loop-card:nth-child(even)::after { display:none; }
+}
+
+.loop-step {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.6rem;
+  color: var(--muted);
+  margin-bottom: 6px;
+  text-transform: uppercase;
+}
+.loop-icon { font-size: 1.6rem; margin-bottom: 6px; }
+.loop-name { font-size: 0.78rem; font-weight: 600; margin-bottom: 4px; }
+.loop-sub { font-size: 0.68rem; color: var(--muted); font-family: 'JetBrains Mono', monospace; }
+.loop-card.c1 { border-color: var(--user-border); }
+.loop-card.c2 { border-color: var(--llm-border); }
+.loop-card.c3 { border-color: var(--json-border); }
+.loop-card.c4 { border-color: var(--tool-border); }
+
+/* multi-tool */
+.multi-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+@media(max-width:580px) { .multi-grid { grid-template-columns: 1fr; } }
+
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>LLM Tool Calling —<br><em>The JSON Mechanics</em></h1>
+    <p class="tagline">// how schema → LLM reasoning → JSON → execution actually works</p>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" onclick="show('schema')">① Schema Definition</button>
+    <button class="tab" onclick="show('prompt')">② Into the Prompt</button>
+    <button class="tab" onclick="show('tokens')">③ LLM Builds JSON</button>
+    <button class="tab" onclick="show('execute')">④ Execution & Return</button>
+    <button class="tab" onclick="show('multi')">⑤ Multi-Tool Calls</button>
+    <button class="tab" onclick="show('loop')">⑥ Full Loop</button>
+  </div>
+
+  <!-- PANEL 1: Schema Definition -->
+  <div class="panel active" id="p-schema">
+    <p class="panel-title">① You define the tool schema in JSON</p>
+    <p class="panel-desc">
+      Before any LLM call, <strong>you write a JSON schema</strong> that describes what each tool does, what arguments it takes, and what types those arguments are. This is sent to the LLM on every request.
+    </p>
+
+    <div class="two-col">
+      <div>
+        <div class="cblock">
+          <div class="cblock-head">
+            <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+            <div class="cblock-label">your tool definition (Python dict)</div>
+          </div>
+          <div class="cblock-body"><span class="c"># You write this once</span>
+<span class="c"># before calling the API</span>
+
+tool = {
+  <span class="k">"name"</span>: <span class="s">"get_weather"</span>,
+  <span class="k">"description"</span>: <span class="s">"Get current weather</span>
+<span class="s">    for any city"</span>,
+  <span class="k">"input_schema"</span>: {
+    <span class="k">"type"</span>: <span class="s">"object"</span>,
+    <span class="k">"properties"</span>: {
+<span class="hl">      <span class="k">"city"</span>: {</span>
+<span class="hl">        <span class="k">"type"</span>: <span class="s">"string"</span>,</span>
+<span class="hl">        <span class="k">"description"</span>: <span class="s">"City name"</span></span>
+<span class="hl">      },</span>
+<span class="hl">      <span class="k">"units"</span>: {</span>
+<span class="hl">        <span class="k">"type"</span>: <span class="s">"string"</span>,</span>
+<span class="hl">        <span class="k">"enum"</span>: [<span class="s">"celsius"</span>,</span>
+<span class="hl">                  <span class="s">"fahrenheit"</span>]</span>
+<span class="hl">      }</span>
+    },
+    <span class="k">"required"</span>: [<span class="s">"city"</span>]
+  }
+}</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="cblock">
+          <div class="cblock-head">
+            <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+            <div class="cblock-label">what each field means</div>
+          </div>
+          <div class="cblock-body"><span class="c">┌─ name ──────────────────────┐</span>
+<span class="c">│  Machine ID for the tool    │</span>
+<span class="c">│  LLM uses this to call it   │</span>
+<span class="c">└─────────────────────────────┘</span>
+
+<span class="c">┌─ description ───────────────┐</span>
+<span class="c">│  Natural language. The LLM  │</span>
+<span class="c">│  reads this to decide WHEN  │</span>
+<span class="c">│  to use this tool           │</span>
+<span class="c">└─────────────────────────────┘</span>
+
+<span class="c">┌─ input_schema ──────────────┐</span>
+<span class="c">│  JSON Schema spec. Tells    │</span>
+<span class="c">│  the LLM exactly what args  │</span>
+<span class="c">│  to pass and their types    │</span>
+<span class="c">└─────────────────────────────┘</span>
+
+<span class="c">┌─ required ──────────────────┐</span>
+<span class="c">│  Args the LLM MUST include  │</span>
+<span class="c">│  Optional args can be skipped│</span>
+<span class="c">└─────────────────────────────┘</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout json">
+      <div class="callout-icon">⚠️</div>
+      <div class="callout-text"><strong>The description is critical.</strong> The LLM reads it to decide whether to use this tool. A bad description = wrong tool chosen. Write it like you're explaining to a smart person what the function does.</div>
+    </div>
+  </div>
+
+  <!-- PANEL 2: Into the Prompt -->
+  <div class="panel" id="p-prompt">
+    <p class="panel-title">② The schema gets injected into the LLM's context</p>
+    <p class="panel-desc">
+      When you call the API, your tool schema is converted and <strong>placed into the system prompt</strong> automatically. The LLM sees it as part of its instructions — it knows exactly what tools exist before reading your message.
+    </p>
+
+    <div class="cblock" style="margin-bottom:16px;">
+      <div class="cblock-head">
+        <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+        <div class="cblock-label">what the LLM actually receives (simplified)</div>
+      </div>
+      <div class="cblock-body"><span class="hl-llm"><span class="t">═══ SYSTEM PROMPT ═══</span></span>
+<span class="hl-llm">You are a helpful assistant.</span>
+<span class="hl-llm">You have access to these tools:</span>
+<span class="hl-llm"></span>
+<span class="hl-llm"><span class="t">Tool: get_weather</span></span>
+<span class="hl-llm">Description: Get current weather for any city</span>
+<span class="hl-llm">Parameters:</span>
+<span class="hl-llm">  - city (string, REQUIRED): City name</span>
+<span class="hl-llm">  - units (string, optional): "celsius" or "fahrenheit"</span>
+
+<span class="c">═══ USER MESSAGE ═══</span>
+<span class="s">"What's the weather in New York right now?"</span>
+
+<span class="c">═══ LLM NOW THINKS ═══</span>
+<span class="c">  1. User wants current weather</span>
+<span class="c">  2. I have get_weather tool</span>
+<span class="c">  3. city = "New York" (from user message)</span>
+<span class="c">  4. units = not specified → skip (optional)</span>
+<span class="c">  5. → I should call get_weather</span></div>
+    </div>
+
+    <div class="callout llm">
+      <div class="callout-icon">🧠</div>
+      <div class="callout-text"><strong>The LLM never "knows" it has tools from training.</strong> It learns about them fresh every single request from the injected schema. If you don't pass the schema, it has no tools. Period.</div>
+    </div>
+
+    <div class="callout user">
+      <div class="callout-icon">📡</div>
+      <div class="callout-text"><strong>Your API call looks like this:</strong> <code style="background:rgba(255,255,255,0.07);padding:2px 6px;border-radius:4px;font-family:JetBrains Mono,monospace;font-size:0.8em;">client.messages.create(model=..., tools=[tool], messages=[...])</code> — the SDK handles injecting it correctly.</div>
+    </div>
+  </div>
+
+  <!-- PANEL 3: LLM Builds JSON Token by Token -->
+  <div class="panel" id="p-tokens">
+    <p class="panel-title">③ The LLM generates JSON token by token</p>
+    <p class="panel-desc">
+      The LLM doesn't "fill in a form." It literally <strong>predicts the next token</strong>, one at a time, building valid JSON from scratch. The schema constrains what it's allowed to generate. Click play to watch it happen.
+    </p>
+
+    <button class="play-btn" id="playTokBtn" onclick="playTokens()">▶ Watch LLM build the tool call</button>
+
+    <div class="token-area">
+      <div class="token-title">LLM output stream — token by token</div>
+      <div class="tokens" id="tokenStream"></div>
+    </div>
+
+    <div class="two-col">
+      <div class="callout llm" style="margin:0;">
+        <div class="callout-icon">🎲</div>
+        <div class="callout-text"><strong>Each token is a prediction.</strong> The LLM picks the most likely next token given everything before it. <code style="font-family:JetBrains Mono,monospace;">"city"</code> comes after <code style="font-family:JetBrains Mono,monospace;">"input": {</code> because that's what the schema trained it to expect.</div>
+      </div>
+      <div class="callout json" style="margin:0;">
+        <div class="callout-icon">🔒</div>
+        <div class="callout-text"><strong>Constrained decoding</strong> (optional but powerful): Some systems force the LLM to only output tokens that keep the JSON valid. This prevents malformed output entirely.</div>
+      </div>
+    </div>
+
+    <div style="margin-top:16px;">
+      <div class="cblock">
+        <div class="cblock-head">
+          <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+          <div class="cblock-label">final tool_use block in API response</div>
+        </div>
+        <div class="cblock-body">{
+  <span class="k">"type"</span>: <span class="s">"tool_use"</span>,
+<span class="hl">  <span class="k">"id"</span>: <span class="s">"toolu_01XFx3..."</span>,   <span class="c">← unique call ID</span></span>
+<span class="hl">  <span class="k">"name"</span>: <span class="s">"get_weather"</span>,      <span class="c">← matches your tool name</span></span>
+  <span class="k">"input"</span>: {
+<span class="hl">    <span class="k">"city"</span>: <span class="s">"New York"</span>,       <span class="c">← extracted from user msg</span></span>
+<span class="hl">    <span class="k">"units"</span>: <span class="s">"fahrenheit"</span>     <span class="c">← inferred (user said "right now")</span></span>
+  }
+}
+
+<span class="c">// stop_reason: "tool_use"  ← LLM stopped here, waiting</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PANEL 4: Execution & Return -->
+  <div class="panel" id="p-execute">
+    <p class="panel-title">④ Your code executes it. Result goes back.</p>
+    <p class="panel-desc">
+      You parse the LLM response, run the real function, then send the result back as a <strong>tool_result message</strong>. The full conversation history (with the tool call + result) goes back to the LLM for the final answer.
+    </p>
+
+    <div class="cblock" style="margin-bottom:16px;">
+      <div class="cblock-head">
+        <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+        <div class="cblock-label">your app code — the execution loop</div>
+      </div>
+      <div class="cblock-body"><span class="c"># 1. Get LLM response</span>
+response = client.messages.create(
+  model=<span class="s">"claude-sonnet-4-20250514"</span>,
+  tools=[get_weather_tool],
+  messages=[{<span class="k">"role"</span>:<span class="s">"user"</span>, <span class="k">"content"</span>:<span class="s">"Weather in NY?"</span>}]
+)
+
+<span class="c"># 2. Check if LLM wants to use a tool</span>
+<span class="hl-llm"><span class="b">if</span> response.stop_reason == <span class="s">"tool_use"</span>:</span>
+<span class="hl-llm">  tool_block = response.content[<span class="n">0</span>]   <span class="c"># the tool_use block</span></span>
+<span class="hl-llm">  tool_name = tool_block.name         <span class="c"># "get_weather"</span></span>
+<span class="hl-llm">  tool_args = tool_block.input        <span class="c"># {"city": "New York"}</span></span>
+<span class="hl-llm">  tool_id   = tool_block.id           <span class="c"># "toolu_01XFx3..."</span></span>
+
+<span class="c">  # 3. YOU run the actual function</span>
+<span class="hl-tool">  result = get_weather(city=<span class="s">"New York"</span>)  <span class="c"># real API call</span></span>
+<span class="hl-tool">  <span class="c"># result = {"temp": 72, "condition": "Cloudy"}</span></span>
+
+<span class="c">  # 4. Send result back — full history!</span>
+  response2 = client.messages.create(
+    model=<span class="s">"claude-sonnet-4-20250514"</span>,
+    tools=[get_weather_tool],
+    messages=[
+      {<span class="k">"role"</span>:<span class="s">"user"</span>,      <span class="k">"content"</span>:<span class="s">"Weather in NY?"</span>},
+<span class="hl">      {<span class="k">"role"</span>:<span class="s">"assistant"</span>, <span class="k">"content"</span>: response.content},</span>
+<span class="hl">      {<span class="k">"role"</span>:<span class="s">"user"</span>, <span class="k">"content"</span>: [{</span>
+<span class="hl">        <span class="k">"type"</span>: <span class="s">"tool_result"</span>,</span>
+<span class="hl">        <span class="k">"tool_use_id"</span>: tool_id,   <span class="c">← must match!</span></span>
+<span class="hl">        <span class="k">"content"</span>: str(result)</span>
+<span class="hl">      }]}</span>
+    ]
+  )
+
+<span class="c"># 5. Now LLM has real data → writes final answer</span>
+<span class="k">print</span>(response2.content[<span class="n">0</span>].text)
+<span class="c"># "It's 72°F and cloudy in New York right now."</span></div>
+    </div>
+
+    <div class="callout json">
+      <div class="callout-icon">🔑</div>
+      <div class="callout-text"><strong>The tool_use_id must match.</strong> The LLM generates a unique ID for each tool call. When you send back the result, you reference that same ID so the LLM knows which call got which result. Critical for multi-tool scenarios.</div>
+    </div>
+  </div>
+
+  <!-- PANEL 5: Multi-tool -->
+  <div class="panel" id="p-multi">
+    <p class="panel-title">⑤ LLM can call multiple tools — parallel or sequential</p>
+    <p class="panel-desc">
+      For a complex request, the LLM might call <strong>several tools in one shot</strong> (parallel) or decide it needs the result of one tool before calling another (sequential). Your code handles both the same way — loop until stop_reason is "end_turn".
+    </p>
+
+    <div class="multi-grid">
+      <div class="cblock">
+        <div class="cblock-head">
+          <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+          <div class="cblock-label">parallel — one response, two calls</div>
+        </div>
+        <div class="cblock-body"><span class="c">User: "Weather in NY and London?"</span>
+
+<span class="c"># LLM returns TWO tool_use blocks:</span>
+[
+  {
+    <span class="k">"type"</span>: <span class="s">"tool_use"</span>,
+<span class="hl">    <span class="k">"id"</span>: <span class="s">"toolu_aaa"</span>,</span>
+    <span class="k">"name"</span>: <span class="s">"get_weather"</span>,
+    <span class="k">"input"</span>: {<span class="k">"city"</span>:<span class="s">"New York"</span>}
+  },
+  {
+    <span class="k">"type"</span>: <span class="s">"tool_use"</span>,
+<span class="hl">    <span class="k">"id"</span>: <span class="s">"toolu_bbb"</span>,</span>
+    <span class="k">"name"</span>: <span class="s">"get_weather"</span>,
+    <span class="k">"input"</span>: {<span class="k">"city"</span>:<span class="s">"London"</span>}
+  }
+]
+<span class="c"># You run both, send both results back</span></div>
+      </div>
+
+      <div class="cblock">
+        <div class="cblock-head">
+          <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+          <div class="cblock-label">sequential — needs first result first</div>
+        </div>
+        <div class="cblock-body"><span class="c">User: "Book me a flight to wherever</span>
+<span class="c">       it's warm tomorrow"</span>
+
+<span class="c"># Round 1: LLM calls get_weather for</span>
+<span class="c"># multiple cities first</span>
+→ get_weather({<span class="k">"city"</span>:<span class="s">"Miami"</span>})
+→ get_weather({<span class="k">"city"</span>:<span class="s">"LA"</span>})
+
+<span class="c"># You return results...</span>
+<span class="c"># Miami: 85°F ✓, LA: 68°F</span>
+
+<span class="c"># Round 2: LLM now calls booking tool</span>
+<span class="c"># using what it learned</span>
+→ book_flight({
+<span class="hl">    <span class="k">"destination"</span>:<span class="s">"Miami"</span>,  <span class="c">← decided!</span></span>
+    <span class="k">"date"</span>:<span class="s">"tomorrow"</span>
+  })</div>
+      </div>
+    </div>
+
+    <div class="cblock" style="margin-bottom:16px;">
+      <div class="cblock-head">
+        <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+        <div class="cblock-label">the agentic loop — run until done</div>
+      </div>
+      <div class="cblock-body"><span class="b">while</span> <span class="b">True</span>:
+  response = client.messages.create(...)
+
+<span class="hl-llm">  <span class="b">if</span> response.stop_reason == <span class="s">"end_turn"</span>:</span>
+<span class="hl-llm">    <span class="b">break</span>  <span class="c">← LLM is done, has final answer</span></span>
+
+<span class="hl">  <span class="b">if</span> response.stop_reason == <span class="s">"tool_use"</span>:</span>
+<span class="hl">    results = []</span>
+<span class="hl">    <span class="b">for</span> block <span class="b">in</span> response.content:</span>
+<span class="hl">      <span class="b">if</span> block.type == <span class="s">"tool_use"</span>:</span>
+<span class="hl">        result = run_tool(block.name, block.input)</span>
+<span class="hl">        results.append({</span>
+<span class="hl">          <span class="k">"type"</span>: <span class="s">"tool_result"</span>,</span>
+<span class="hl">          <span class="k">"tool_use_id"</span>: block.id,</span>
+<span class="hl">          <span class="k">"content"</span>: result</span>
+<span class="hl">        })</span>
+<span class="hl">    messages.append({<span class="k">"role"</span>:<span class="s">"user"</span>,<span class="k">"content"</span>:results})</span></div>
+    </div>
+
+    <div class="callout tool">
+      <div class="callout-icon">🔁</div>
+      <div class="callout-text"><strong>This loop is what "agents" are.</strong> An agent is just this while loop running with a bunch of tools wired up. Claude Code, Claude chat with connectors — all of them run this loop under the hood.</div>
+    </div>
+  </div>
+
+  <!-- PANEL 6: Full loop summary -->
+  <div class="panel" id="p-loop">
+    <p class="panel-title">⑥ The complete picture</p>
+    <p class="panel-desc">
+      Every tool call follows this exact cycle. Nothing magic. Just <strong>JSON in, JSON out, real function in between.</strong>
+    </p>
+
+    <div class="loop">
+      <div class="loop-card c1">
+        <div class="loop-step">step 1</div>
+        <div class="loop-icon">📝</div>
+        <div class="loop-name">Schema defined</div>
+        <div class="loop-sub">JSON Schema<br>you write once</div>
+      </div>
+      <div class="loop-card c2">
+        <div class="loop-step">step 2</div>
+        <div class="loop-icon">💉</div>
+        <div class="loop-name">Injected to LLM</div>
+        <div class="loop-sub">SDK puts it in<br>system prompt</div>
+      </div>
+      <div class="loop-card c3">
+        <div class="loop-step">step 3</div>
+        <div class="loop-icon">🎯</div>
+        <div class="loop-name">LLM decides</div>
+        <div class="loop-sub">reads description<br>picks tool + args</div>
+      </div>
+      <div class="loop-card c4">
+        <div class="loop-step">step 4</div>
+        <div class="loop-icon">⚡</div>
+        <div class="loop-name">JSON emitted</div>
+        <div class="loop-sub">token-by-token<br>tool_use block</div>
+      </div>
+    </div>
+    <div class="loop" style="margin-top:-4px;">
+      <div class="loop-card c4" style="border-color:var(--tool-border)">
+        <div class="loop-step">step 5</div>
+        <div class="loop-icon">🔧</div>
+        <div class="loop-name">You execute</div>
+        <div class="loop-sub">parse name + input<br>run real function</div>
+      </div>
+      <div class="loop-card c3" style="border-color:var(--json-border)">
+        <div class="loop-step">step 6</div>
+        <div class="loop-icon">📬</div>
+        <div class="loop-name">Return result</div>
+        <div class="loop-sub">tool_result msg<br>with matching ID</div>
+      </div>
+      <div class="loop-card c2">
+        <div class="loop-step">step 7</div>
+        <div class="loop-icon">🧠</div>
+        <div class="loop-name">LLM re-reads</div>
+        <div class="loop-sub">full history<br>with real data</div>
+      </div>
+      <div class="loop-card c1" style="border-color:var(--user-border)">
+        <div class="loop-step">step 8</div>
+        <div class="loop-icon">💬</div>
+        <div class="loop-name">Final answer</div>
+        <div class="loop-sub">plain text<br>stop_reason: end</div>
+      </div>
+    </div>
+
+    <div class="cblock" style="margin-bottom:16px;">
+      <div class="cblock-head">
+        <div class="cblock-dots"><div class="d dr"></div><div class="d dy"></div><div class="d dg"></div></div>
+        <div class="cblock-label">the key insight — what the LLM actually "knows"</div>
+      </div>
+      <div class="cblock-body"><span class="c">What LLM knows:  schema (injected) + user msg + history</span>
+<span class="c">What LLM does:   predicts next tokens → JSON tool call</span>
+<span class="c">What LLM can't:  run code, hit APIs, access internet</span>
+<span class="c">                  → that's ALL your code</span>
+
+<span class="c">─────────────────────────────────────────────────</span>
+
+<span class="hl-llm">LLM side:   understand intent → choose tool → build JSON</span>
+<span class="hl-tool">Your side:  parse JSON → run function → return result</span>
+<span class="hl">Together:   LLM looks like it "knows" the real world</span>
+
+<span class="c">─────────────────────────────────────────────────</span>
+<span class="c">MCP (Model Context Protocol) is just a standard</span>
+<span class="c">way to define + expose tools remotely so any LLM</span>
+<span class="c">app can consume them — same loop underneath.</span></div>
+    </div>
+
+    <div class="callout tool">
+      <div class="callout-icon">🎓</div>
+      <div class="callout-text"><strong>This is also how I work right now.</strong> When I checked your email earlier, I got a tool schema injected, generated a JSON call token by token, your Gmail API ran it, and the result came back into my context. Exactly this loop.</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+function show(id) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.getElementById('p-' + id).classList.add('active');
+  event.target.classList.add('active');
+}
+
+// Token animation
+const tokenData = [
+  { text: '{', cls: 'tok-brace', tip: 'Start of tool_use JSON object' },
+  { text: '"type"', cls: 'tok-key', tip: 'field name' },
+  { text: ':', cls: 'tok-colon', tip: '' },
+  { text: '"tool_use"', cls: 'tok-special', tip: 'signals LLM wants to call a tool' },
+  { text: ',', cls: 'tok-brace', tip: '' },
+  { text: '"id"', cls: 'tok-key', tip: 'unique call ID — you must match this when returning result' },
+  { text: ':', cls: 'tok-colon', tip: '' },
+  { text: '"toolu_01XF"', cls: 'tok-str', tip: 'auto-generated by LLM' },
+  { text: ',', cls: 'tok-brace', tip: '' },
+  { text: '"name"', cls: 'tok-key', tip: 'must match tool name in your schema' },
+  { text: ':', cls: 'tok-colon', tip: '' },
+  { text: '"get_weather"', cls: 'tok-str', tip: 'LLM chose this tool based on description' },
+  { text: ',', cls: 'tok-brace', tip: '' },
+  { text: '"input"', cls: 'tok-key', tip: 'the arguments block' },
+  { text: ':', cls: 'tok-colon', tip: '' },
+  { text: '{', cls: 'tok-brace', tip: 'start of arguments' },
+  { text: '"city"', cls: 'tok-key', tip: 'required arg from schema' },
+  { text: ':', cls: 'tok-colon', tip: '' },
+  { text: '"New York"', cls: 'tok-str', tip: 'extracted from user message' },
+  { text: ',', cls: 'tok-brace', tip: '' },
+  { text: '"units"', cls: 'tok-key', tip: 'optional arg — LLM inferred it' },
+  { text: ':', cls: 'tok-colon', tip: '' },
+  { text: '"fahrenheit"', cls: 'tok-str', tip: 'inferred: user probably US-based' },
+  { text: '}', cls: 'tok-brace', tip: 'end of input args' },
+  { text: '}', cls: 'tok-brace', tip: 'end of tool_use block' },
+];
+
+let tokenTimer = null;
+function playTokens() {
+  const stream = document.getElementById('tokenStream');
+  const btn = document.getElementById('playTokBtn');
+  stream.innerHTML = '';
+  if (tokenTimer) clearInterval(tokenTimer);
+  btn.textContent = '⏳ Building...';
+  btn.disabled = true;
+
+  tokenData.forEach((t, i) => {
+    const span = document.createElement('span');
+    span.className = 'tok ' + t.cls;
+    span.textContent = t.text;
+    if (t.tip) span.setAttribute('data-tip', t.tip);
+    stream.appendChild(span);
+  });
+
+  const toks = stream.querySelectorAll('.tok');
+  let i = 0;
+  tokenTimer = setInterval(() => {
+    if (i < toks.length) {
+      toks[i].classList.add('show');
+      i++;
+    } else {
+      clearInterval(tokenTimer);
+      btn.textContent = '▶ Replay';
+      btn.disabled = false;
+    }
+  }, 120);
+}
+</script>
+</body>
+</html>
