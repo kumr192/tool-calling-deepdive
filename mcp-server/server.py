@@ -1,11 +1,13 @@
 """MCP server exposing a joke tool and a Gen Z word-of-the-day tool."""
 
+import os
 import random
 from datetime import date
 
 from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP("fun-tools")
+PORT = int(os.environ.get("PORT", "8000"))
+mcp = FastMCP("fun-tools", host="0.0.0.0", port=PORT)
 
 JOKES = [
     "Why do programmers prefer dark mode? Because light attracts bugs.",
@@ -63,4 +65,5 @@ def genz_word_of_the_day() -> dict:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    transport = os.environ.get("MCP_TRANSPORT", "stdio")
+    mcp.run(transport=transport)
